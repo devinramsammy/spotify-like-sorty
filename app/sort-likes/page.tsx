@@ -11,8 +11,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Header } from "@/components/Header";
 import Link from "next/link";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 interface SpotifyTrack {
   added_at: string;
@@ -34,6 +43,29 @@ interface NormalizedTrack {
   name: string;
   artists: string[];
   album?: string;
+  external_urls: {
+    spotify: string;
+  };
+}
+
+interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  description: string | null;
+  public: boolean;
+  tracks: {
+    href: string;
+    total: number;
+  };
+  owner: {
+    display_name: string;
+    id: string;
+  };
+  images: Array<{
+    url: string;
+    height: number | null;
+    width: number | null;
+  }>;
   external_urls: {
     spotify: string;
   };
@@ -71,8 +103,6 @@ function getMonthKey(date: Date): string {
 
 export default function SortLikesPage() {
   const { accessToken, setAccessToken } = useSpotifyStore();
-  const [songs, setSongs] = useState<SpotifyTrack[]>([]);
-  const [loading, setLoading] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewResults, setPreviewResults] = useState<PreviewResult[]>([]);
   const [expandedMonths, setExpandedMonths] = useState<Set<string>>(new Set());
@@ -101,36 +131,9 @@ export default function SortLikesPage() {
     }
   }, [accessToken, setAccessToken]);
 
-  const fetchLikedSongs = async () => {
-    if (!accessToken) {
-      setError("No access token found. Please sign in again.");
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/songs", {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Failed to fetch songs");
-      }
-      const data = await response.json();
-      setSongs(data.tracks);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch songs");
-      console.error("Error fetching songs:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const previewPlaylists = async () => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
@@ -140,12 +143,7 @@ export default function SortLikesPage() {
     setPreviewResults([]);
 
     try {
-      const [songsResponse, playlistsResponse, meResponse] = await Promise.all([
-        fetch("/api/songs", {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }),
+      const [playlistsResponse, meResponse, songsResponse] = await Promise.all([
         fetch("/api/playlists", {
           headers: {
             Authorization: `Bearer ${accessToken}`,
@@ -156,12 +154,13 @@ export default function SortLikesPage() {
             Authorization: `Bearer ${accessToken}`,
           },
         }),
+        fetch("/api/songs", {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }),
       ]);
 
-      if (!songsResponse.ok) {
-        const data = await songsResponse.json();
-        throw new Error(data.error || "Failed to fetch songs");
-      }
       if (!playlistsResponse.ok) {
         const data = await playlistsResponse.json();
         throw new Error(data.error || "Failed to fetch playlists");
@@ -170,31 +169,33 @@ export default function SortLikesPage() {
         const data = await meResponse.json();
         throw new Error(data.error || "Failed to fetch user info");
       }
+      if (!songsResponse.ok) {
+        const data = await songsResponse.json();
+        throw new Error(data.error || "Failed to fetch liked songs");
+      }
 
-      const songsData = await songsResponse.json();
-      const playlistsData = await playlistsResponse.json();
-      const meData = await meResponse.json();
+      const [playlistsData, meData, songsData] = await Promise.all([
+        playlistsResponse.json(),
+        meResponse.json(),
+        songsResponse.json(),
+      ]);
 
-      const likedSongs: SpotifyTrack[] = songsData.tracks;
       const allPlaylists = playlistsData.playlists;
       const userId: string = meData.id;
+      const songs: SpotifyTrack[] = songsData.items || [];
 
-      const ownedPlaylists = allPlaylists.filter((p) => p.owner.id === userId);
+      const ownedPlaylists = allPlaylists.filter(
+        (p: { owner: { id: string } }) => p.owner.id === userId
+      );
 
       const songsByMonth = new Map<string, SpotifyTrack[]>();
-      let skippedSongs = 0;
-
-      for (const song of likedSongs) {
-        if (!song.track?.id) {
-          skippedSongs++;
-          continue;
+      for (const song of songs) {
+        const date = new Date(song.added_at);
+        const key = getMonthKey(date);
+        if (!songsByMonth.has(key)) {
+          songsByMonth.set(key, []);
         }
-        const addedDate = new Date(song.added_at);
-        const monthKey = getMonthKey(addedDate);
-        if (!songsByMonth.has(monthKey)) {
-          songsByMonth.set(monthKey, []);
-        }
-        songsByMonth.get(monthKey)!.push(song);
+        songsByMonth.get(key)!.push(song);
       }
 
       const normalizeTrack = (song: SpotifyTrack): NormalizedTrack => ({
@@ -215,6 +216,14 @@ export default function SortLikesPage() {
         playlistNameMap.get(playlist.name)!.push(playlist);
       }
 
+      const monthData: Array<{
+        monthKey: string;
+        normalizedMonthTracks: NormalizedTrack[];
+        monthTrackIds: Set<string>;
+        playlist: SpotifyPlaylist | null;
+        duplicateWarning: boolean;
+      }> = [];
+
       for (const [monthKey, monthSongs] of songsByMonth.entries()) {
         const normalizedMonthTracks = monthSongs
           .filter((s) => s.track?.id)
@@ -225,7 +234,22 @@ export default function SortLikesPage() {
         const playlist = matchingPlaylists[0] || null;
         const duplicateWarning = matchingPlaylists.length > 1;
 
-        if (playlist) {
+        monthData.push({
+          monthKey,
+          normalizedMonthTracks,
+          monthTrackIds,
+          playlist,
+          duplicateWarning,
+        });
+      }
+
+      const playlistTracksMap = new Map<string, NormalizedTrack[]>();
+      const playlistFetchPromises = monthData
+        .filter(
+          (md): md is (typeof monthData)[0] & { playlist: SpotifyPlaylist } =>
+            md.playlist !== null
+        )
+        .map(async ({ playlist }) => {
           const tracksResponse = await fetch(
             `/api/playlists/${playlist.id}/tracks`,
             {
@@ -237,20 +261,32 @@ export default function SortLikesPage() {
 
           if (!tracksResponse.ok) {
             console.error(`Failed to fetch tracks for playlist ${playlist.id}`);
-            results.push({
-              monthKey,
-              playlistId: playlist.id,
-              playlistName: playlist.name,
-              exists: true,
-              tracksToAdd: normalizedMonthTracks,
-              tracksToRemove: [],
-              duplicateWarning,
-            });
-            continue;
+            return { playlistId: playlist.id, tracks: null };
           }
 
           const tracksData = await tracksResponse.json();
-          const playlistTracks: NormalizedTrack[] = tracksData.tracks;
+          return {
+            playlistId: playlist.id,
+            tracks: tracksData.tracks,
+          };
+        });
+
+      const playlistTracksResults = await Promise.all(playlistFetchPromises);
+      for (const result of playlistTracksResults) {
+        if (result.tracks !== null) {
+          playlistTracksMap.set(result.playlistId, result.tracks);
+        }
+      }
+
+      for (const {
+        monthKey,
+        normalizedMonthTracks,
+        monthTrackIds,
+        playlist,
+        duplicateWarning,
+      } of monthData) {
+        if (playlist) {
+          const playlistTracks = playlistTracksMap.get(playlist.id) || [];
           const playlistTrackIds = new Set(playlistTracks.map((t) => t.id));
 
           const tracksToAdd = normalizedMonthTracks.filter(
@@ -305,13 +341,16 @@ export default function SortLikesPage() {
       });
 
       setPreviewResults(results);
-      if (skippedSongs > 0) {
-        console.warn(`Skipped ${skippedSongs} songs without track IDs`);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to preview playlists"
+      toast.success(
+        `Found ${results.length} month${
+          results.length !== 1 ? "s" : ""
+        } of liked songs`
       );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to preview playlists";
+      toast.error(message);
+      setError(message);
       console.error("Error previewing playlists:", err);
     } finally {
       setPreviewLoading(false);
@@ -332,6 +371,7 @@ export default function SortLikesPage() {
 
   const applyPlaylistChanges = async (result: PreviewResult) => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
@@ -422,8 +462,21 @@ export default function SortLikesPage() {
             : r
         )
       );
+      const addedCount = result.tracksToAdd.length;
+      const removedCount = result.tracksToRemove.length;
+      const changes = [];
+      if (addedCount > 0) changes.push(`${addedCount} added`);
+      if (removedCount > 0) changes.push(`${removedCount} removed`);
+      toast.success(
+        `Updated ${result.monthKey}${
+          changes.length > 0 ? ` (${changes.join(", ")})` : ""
+        }`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply changes");
+      const message =
+        err instanceof Error ? err.message : "Failed to apply changes";
+      toast.error(message);
+      setError(message);
       console.error("Error applying playlist changes:", err);
     } finally {
       setApplyingMonths((prev) => {
@@ -436,6 +489,7 @@ export default function SortLikesPage() {
 
   const applyAllChanges = async () => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
@@ -445,6 +499,7 @@ export default function SortLikesPage() {
     );
 
     if (resultsToApply.length === 0) {
+      toast.info("No changes to apply");
       return;
     }
 
@@ -478,10 +533,16 @@ export default function SortLikesPage() {
       for (const result of sortedResults) {
         await applyPlaylistChanges(result);
       }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to apply all changes"
+      toast.success(
+        `Successfully updated ${sortedResults.length} playlist${
+          sortedResults.length !== 1 ? "s" : ""
+        }`
       );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to apply all changes";
+      toast.error(message);
+      setError(message);
       console.error("Error applying all changes:", err);
     } finally {
       setApplyingAll(false);
@@ -489,250 +550,244 @@ export default function SortLikesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Header />
-      <main className="container mx-auto py-8 px-4">
-        {!accessToken ? (
-          <div className="mt-8">
-            <Link
-              href="/api/auth/spotify/login"
-              className="inline-flex items-center justify-center rounded-md bg-[#1DB954] px-6 py-3 text-sm font-medium text-white hover:bg-[#1ed760] transition-colors focus:outline-none focus:ring-2 focus:ring-[#1DB954] focus:ring-offset-2"
-            >
-              <svg
-                className="mr-2 h-5 w-5"
-                fill="currentColor"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.42 1.56-.299.421-1.02.599-1.559.3z" />
-              </svg>
+    <div className="space-y-6">
+      {!accessToken ? (
+        <div className="flex flex-col items-center justify-center min-h-[50vh] text-center">
+          <h2 className="text-2xl font-bold mb-4">Please Sign In</h2>
+          <p className="text-muted-foreground mb-6">
+            You need to be signed in to Spotify to sort your likes.
+          </p>
+          <Link href="/api/auth/spotify/login">
+            <Button className="bg-[#1DB954] hover:bg-[#1ed760] text-white">
               Sign in with Spotify
-            </Link>
-          </div>
-        ) : (
-          <div className="mt-8">
-            <h1 className="text-4xl font-bold mb-6">Sort Likes</h1>
-            <div className="flex gap-4 flex-wrap mb-6">
-              <Button
-                onClick={fetchLikedSongs}
-                disabled={loading}
-                className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
-              >
-                {loading ? "Loading..." : "Fetch Liked Songs"}
-              </Button>
-              <Button
-                onClick={previewPlaylists}
-                disabled={previewLoading}
-                className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
-              >
-                {previewLoading ? "Loading..." : "Preview Playlists"}
+            </Button>
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {error && (
+            <div className="p-4 bg-destructive/10 text-destructive rounded-md border border-destructive/20">
+              {error}
+            </div>
+          )}
+
+          {previewLoading && (
+            <div className="flex flex-col items-center justify-center py-20">
+              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mb-4" />
+              <p className="text-muted-foreground">Analyzing your library...</p>
+            </div>
+          )}
+
+          {previewResults.length === 0 && !previewLoading && (
+            <div className="text-center py-10">
+              <p className="text-muted-foreground">
+                No liked songs analyzed yet.
+              </p>
+              <Button onClick={previewPlaylists} variant="link">
+                Analyze Library
               </Button>
             </div>
+          )}
 
-            {error && (
-              <div className="mt-4 p-4 bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200 rounded-md">
-                {error}
-              </div>
-            )}
-
-            {songs.length > 0 && (
-              <div className="mt-8">
-                <h2 className="text-2xl font-bold mb-4">Liked Songs</h2>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>#</TableHead>
-                      <TableHead>Song</TableHead>
-                      <TableHead>Artist</TableHead>
-                      <TableHead>Album</TableHead>
-                      <TableHead>Added</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {songs.map((item, index) => {
-                      const track = item.track;
-                      const artists = track.artists
-                        .map((a) => a.name)
-                        .join(", ");
-                      const addedDate = new Date(
-                        item.added_at
-                      ).toLocaleDateString();
-                      return (
-                        <TableRow key={track.id}>
-                          <TableCell>{index + 1}</TableCell>
-                          <TableCell className="font-medium">
-                            <a
-                              href={track.external_urls.spotify}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[#1DB954] hover:text-[#1ed760]"
-                            >
-                              {track.name}
-                            </a>
-                          </TableCell>
-                          <TableCell>{artists}</TableCell>
-                          <TableCell>{track.album.name}</TableCell>
-                          <TableCell>{addedDate}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-
-            {previewResults.length > 0 && (
-              <div className="mt-8">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-2xl font-bold">Preview Playlists</h2>
-                  <Button
-                    onClick={applyAllChanges}
-                    disabled={
-                      applyingAll ||
-                      previewResults.every(
-                        (r) =>
-                          r.tracksToAdd.length === 0 &&
-                          r.tracksToRemove.length === 0
-                      )
-                    }
-                    className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
-                  >
-                    {applyingAll ? "Applying..." : "Apply All Changes"}
-                  </Button>
+          {previewResults.length > 0 && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <div className="space-y-1">
+                  <CardTitle>Analysis Results</CardTitle>
+                  <CardDescription>
+                    Review changes before applying them to your Spotify account.
+                  </CardDescription>
                 </div>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Month</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>To Add</TableHead>
-                      <TableHead>To Remove</TableHead>
-                      <TableHead>Details</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {previewResults.map((result) => (
-                      <Fragment key={result.monthKey}>
-                        <TableRow>
-                          <TableCell className="font-medium">
-                            {result.monthKey}
-                            {result.duplicateWarning && (
-                              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
-                                Duplicate name detected
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {result.exists ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-                                Exists
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                Would Create
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell>{result.tracksToAdd.length}</TableCell>
-                          <TableCell>{result.tracksToRemove.length}</TableCell>
-                          <TableCell>
-                            {(result.tracksToAdd.length > 0 ||
-                              result.tracksToRemove.length > 0) && (
-                              <Button
-                                onClick={() =>
-                                  toggleMonthExpansion(result.monthKey)
-                                }
-                                variant="ghost"
-                                size="sm"
-                                className="text-[#1DB954] hover:text-[#1ed760]"
-                              >
-                                {expandedMonths.has(result.monthKey)
-                                  ? "Hide"
-                                  : "Show"}
-                              </Button>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {(result.tracksToAdd.length > 0 ||
-                              result.tracksToRemove.length > 0) && (
-                              <Button
-                                onClick={() => applyPlaylistChanges(result)}
-                                disabled={applyingMonths.has(result.monthKey)}
-                                size="sm"
-                                className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
-                              >
-                                {applyingMonths.has(result.monthKey)
-                                  ? "Applying..."
-                                  : "Apply Changes"}
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                        {expandedMonths.has(result.monthKey) && (
+                <Button
+                  onClick={applyAllChanges}
+                  disabled={
+                    applyingAll ||
+                    previewResults.every(
+                      (r) =>
+                        r.tracksToAdd.length === 0 &&
+                        r.tracksToRemove.length === 0
+                    )
+                  }
+                  variant="default"
+                  className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
+                >
+                  {applyingAll ? "Applying..." : "Apply All Changes"}
+                </Button>
+              </CardHeader>
+              <CardContent>
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Month</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>To Add</TableHead>
+                        <TableHead>To Remove</TableHead>
+                        <TableHead>Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {previewResults.map((result) => (
+                        <Fragment key={result.monthKey}>
                           <TableRow>
-                            <TableCell colSpan={6}>
-                              <div className="space-y-4">
-                                {result.tracksToAdd.length > 0 && (
-                                  <div>
-                                    <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                                      Tracks to Add ({result.tracksToAdd.length}
-                                      )
-                                    </h4>
-                                    <ul className="list-disc list-inside space-y-1 text-sm text-gray-600 dark:text-gray-400">
-                                      {result.tracksToAdd.map((track) => (
-                                        <li key={track.id}>
-                                          <a
-                                            href={track.external_urls.spotify}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-[#1DB954] hover:text-[#1ed760]"
-                                          >
-                                            {track.name} -{" "}
-                                            {track.artists.join(", ")}
-                                          </a>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
+                            <TableCell className="font-medium">
+                              <div className="flex items-center gap-2">
+                                {result.monthKey}
+                                {result.duplicateWarning && (
+                                  <Badge
+                                    variant="destructive"
+                                    className="text-xs"
+                                  >
+                                    Duplicate
+                                  </Badge>
                                 )}
-                                {result.tracksToRemove.length > 0 && (
-                                  <div>
-                                    <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                                      Tracks to Remove (
-                                      {result.tracksToRemove.length})
-                                    </h4>
-                                    <ul className="list-disc list-inside space-y-1 text-sm text-gray-600 dark:text-gray-400">
-                                      {result.tracksToRemove.map((track) => (
-                                        <li key={track.id}>
-                                          <a
-                                            href={track.external_urls.spotify}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-[#1DB954] hover:text-[#1ed760]"
-                                          >
-                                            {track.name} -{" "}
-                                            {track.artists.join(", ")}
-                                          </a>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              {result.exists ? (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-green-500/10 text-green-500 border-green-500/20"
+                                >
+                                  Exists
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-blue-500/10 text-blue-500 border-blue-500/20"
+                                >
+                                  New
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell>{result.tracksToAdd.length}</TableCell>
+                            <TableCell>
+                              {result.tracksToRemove.length}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                {(result.tracksToAdd.length > 0 ||
+                                  result.tracksToRemove.length > 0) && (
+                                  <>
+                                    <Button
+                                      onClick={() =>
+                                        toggleMonthExpansion(result.monthKey)
+                                      }
+                                      variant="ghost"
+                                      size="sm"
+                                    >
+                                      {expandedMonths.has(result.monthKey)
+                                        ? "Hide Details"
+                                        : "View Details"}
+                                    </Button>
+                                    <Button
+                                      onClick={() =>
+                                        applyPlaylistChanges(result)
+                                      }
+                                      disabled={applyingMonths.has(
+                                        result.monthKey
+                                      )}
+                                      size="sm"
+                                      variant="secondary"
+                                    >
+                                      {applyingMonths.has(result.monthKey)
+                                        ? "Applying..."
+                                        : "Apply"}
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             </TableCell>
                           </TableRow>
-                        )}
-                      </Fragment>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </div>
-        )}
-      </main>
+                          {expandedMonths.has(result.monthKey) && (
+                            <TableRow>
+                              <TableCell
+                                colSpan={5}
+                                className="bg-muted/50 p-4"
+                              >
+                                <div className="grid gap-4 md:grid-cols-2">
+                                  {result.tracksToAdd.length > 0 && (
+                                    <div className="space-y-2">
+                                      <h4 className="font-semibold text-sm flex items-center gap-2">
+                                        <Badge
+                                          variant="default"
+                                          className="w-5 h-5 rounded-full p-0 flex items-center justify-center text-xs"
+                                        >
+                                          +
+                                        </Badge>
+                                        Tracks to Add
+                                      </h4>
+                                      <ul className="space-y-1 text-sm text-muted-foreground pl-7">
+                                        {result.tracksToAdd.map((track) => (
+                                          <li
+                                            key={track.id}
+                                            className="line-clamp-1"
+                                          >
+                                            <a
+                                              href={track.external_urls.spotify}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="hover:text-primary hover:underline"
+                                            >
+                                              {track.name}
+                                            </a>
+                                            <span className="opacity-70">
+                                              {" "}
+                                              - {track.artists.join(", ")}
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {result.tracksToRemove.length > 0 && (
+                                    <div className="space-y-2">
+                                      <h4 className="font-semibold text-sm flex items-center gap-2">
+                                        <Badge
+                                          variant="destructive"
+                                          className="w-5 h-5 rounded-full p-0 flex items-center justify-center text-xs"
+                                        >
+                                          -
+                                        </Badge>
+                                        Tracks to Remove
+                                      </h4>
+                                      <ul className="space-y-1 text-sm text-muted-foreground pl-7">
+                                        {result.tracksToRemove.map((track) => (
+                                          <li
+                                            key={track.id}
+                                            className="line-clamp-1"
+                                          >
+                                            <a
+                                              href={track.external_urls.spotify}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="hover:text-primary hover:underline"
+                                            >
+                                              {track.name}
+                                            </a>
+                                            <span className="opacity-70">
+                                              {" "}
+                                              - {track.artists.join(", ")}
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </Fragment>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-

@@ -3,8 +3,18 @@
 import { useEffect, useState } from "react";
 import { useSpotifyStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import { Header } from "@/components/Header";
 import Link from "next/link";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 interface SpotifyPlaylist {
   id: string;
@@ -63,6 +73,7 @@ export default function PlaylistsPage() {
 
   const fetchPlaylists = async () => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
@@ -98,10 +109,11 @@ export default function PlaylistsPage() {
 
       setPlaylists(playlistsData.playlists);
       setUserId(meData.id);
+      toast.success(`Loaded ${playlistsData.playlists.length} playlist${playlistsData.playlists.length !== 1 ? 's' : ''}`);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to fetch playlists"
-      );
+      const message = err instanceof Error ? err.message : "Failed to fetch playlists";
+      toast.error(message);
+      setError(message);
       console.error("Error fetching playlists:", err);
     } finally {
       setPlaylistsLoading(false);
@@ -110,9 +122,13 @@ export default function PlaylistsPage() {
 
   const deletePlaylist = async (playlistId: string) => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
+
+    const playlist = playlists.find((p) => p.id === playlistId);
+    const playlistName = playlist?.name || "playlist";
 
     setDeletingPlaylists((prev) => new Set(prev).add(playlistId));
     setError(null);
@@ -131,10 +147,11 @@ export default function PlaylistsPage() {
       }
 
       setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      toast.success(`Deleted ${playlistName}`);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete playlist"
-      );
+      const message = err instanceof Error ? err.message : "Failed to delete playlist";
+      toast.error(message);
+      setError(message);
       console.error("Error deleting playlist:", err);
     } finally {
       setDeletingPlaylists((prev) => {
@@ -147,6 +164,7 @@ export default function PlaylistsPage() {
 
   const deleteAllPlaylists = async () => {
     if (!accessToken) {
+      toast.error("No access token found. Please sign in again.");
       setError("No access token found. Please sign in again.");
       return;
     }
@@ -177,11 +195,11 @@ export default function PlaylistsPage() {
 
       const data = await response.json();
       setPlaylists([]);
-      alert(`Successfully deleted ${data.deleted} playlist(s).`);
+      toast.success(`Successfully deleted ${data.deleted} playlist${data.deleted !== 1 ? 's' : ''}`);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete all playlists"
-      );
+      const message = err instanceof Error ? err.message : "Failed to delete all playlists";
+      toast.error(message);
+      setError(message);
       console.error("Error deleting all playlists:", err);
     } finally {
       setDeletingAll(false);
@@ -189,118 +207,122 @@ export default function PlaylistsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Header />
-      <main className="container mx-auto py-8 px-4">
-        {!accessToken ? (
-          <div className="mt-8">
-            <Link
-              href="/api/auth/spotify/login"
-              className="inline-flex items-center justify-center rounded-md bg-[#1DB954] px-6 py-3 text-sm font-medium text-white hover:bg-[#1ed760] transition-colors focus:outline-none focus:ring-2 focus:ring-[#1DB954] focus:ring-offset-2"
-            >
-              <svg
-                className="mr-2 h-5 w-5"
-                fill="currentColor"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.42 1.56-.299.421-1.02.599-1.559.3z" />
-              </svg>
+    <div className="space-y-6">
+      {!accessToken ? (
+        <div className="flex flex-col items-center justify-center min-h-[50vh] text-center">
+          <h2 className="text-2xl font-bold mb-4">Please Sign In</h2>
+          <p className="text-muted-foreground mb-6">
+            You need to be signed in to Spotify to manage your playlists.
+          </p>
+          <Link href="/api/auth/spotify/login">
+            <Button className="bg-[#1DB954] hover:bg-[#1ed760] text-white">
               Sign in with Spotify
-            </Link>
-          </div>
-        ) : (
-          <div className="mt-8">
-            <h1 className="text-4xl font-bold mb-6">Playlist Management</h1>
-            <div className="flex gap-4 flex-wrap mb-6">
+            </Button>
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {error && (
+            <div className="p-4 bg-destructive/10 text-destructive rounded-md border border-destructive/20">
+              {error}
+            </div>
+          )}
+
+          {playlists.length > 0 && (
+            <div className="flex justify-end">
               <Button
-                onClick={fetchPlaylists}
-                disabled={playlistsLoading}
-                className="bg-[#1DB954] hover:bg-[#1ed760] text-white"
+                onClick={deleteAllPlaylists}
+                disabled={deletingAll}
+                variant="destructive"
               >
-                {playlistsLoading ? "Loading..." : "Fetch Playlists"}
+                {deletingAll ? "Deleting..." : "Delete All Playlists"}
               </Button>
             </div>
+          )}
 
-            {error && (
-              <div className="mt-4 p-4 bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200 rounded-md">
-                {error}
-              </div>
-            )}
+          {playlistsLoading && (
+            <div className="flex flex-col items-center justify-center py-20">
+              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mb-4" />
+              <p className="text-muted-foreground">Loading playlists...</p>
+            </div>
+          )}
 
-            {playlists.length > 0 && (
-              <div className="mt-8">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-2xl font-bold">Your Playlists</h2>
-                  <Button
-                    onClick={deleteAllPlaylists}
-                    disabled={deletingAll}
-                    variant="destructive"
-                  >
-                    {deletingAll ? "Deleting..." : "Delete All Playlists"}
-                  </Button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {playlists.map((playlist) => (
-                    <div
-                      key={playlist.id}
-                      className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-4 hover:shadow-lg transition-shadow"
-                    >
-                      {playlist.images && playlist.images.length > 0 && (
-                        <img
-                          src={playlist.images[0].url}
-                          alt={playlist.name}
-                          className="w-full h-48 object-cover rounded-md mb-3"
-                        />
-                      )}
-                      <h3 className="text-lg font-semibold mb-2">
-                        <a
-                          href={playlist.external_urls.spotify}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#1DB954] hover:text-[#1ed760]"
-                        >
-                          {playlist.name}
-                        </a>
-                      </h3>
-                      {playlist.description && (
-                        <p className="text-sm text-gray-600 dark:text-gray-400 mb-2 line-clamp-2">
-                          {playlist.description}
-                        </p>
-                      )}
-                      <div className="flex items-center justify-between text-sm text-gray-500 dark:text-gray-400">
-                        <span>{playlist.tracks.total} tracks</span>
-                        <span className="capitalize">
-                          {playlist.public ? "Public" : "Private"}
-                        </span>
-                      </div>
-                      <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                        By {playlist.owner.display_name}
-                      </div>
-                      {userId && playlist.owner.id === userId && (
-                        <div className="mt-3">
-                          <Button
-                            onClick={() => deletePlaylist(playlist.id)}
-                            disabled={deletingPlaylists.has(playlist.id)}
-                            variant="destructive"
-                            size="sm"
-                            className="w-full"
-                          >
-                            {deletingPlaylists.has(playlist.id)
-                              ? "Deleting..."
-                              : "Delete Playlist"}
-                          </Button>
-                        </div>
-                      )}
+          {playlists.length === 0 && !playlistsLoading && (
+            <div className="text-center py-10">
+              <p className="text-muted-foreground">
+                No playlists found or loaded yet.
+              </p>
+              <Button onClick={fetchPlaylists} variant="link">
+                Load Playlists
+              </Button>
+            </div>
+          )}
+
+          {playlists.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {playlists.map((playlist) => (
+                <Card
+                  key={playlist.id}
+                  className="overflow-hidden flex flex-col hover:border-primary/50 transition-colors"
+                >
+                  {playlist.images && playlist.images.length > 0 && (
+                    <div className="aspect-square w-full overflow-hidden bg-muted">
+                      <img
+                        src={playlist.images[0].url}
+                        alt={playlist.name}
+                        className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                      />
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </main>
+                  )}
+                  <CardHeader className="p-4 pb-2">
+                    <CardTitle className="line-clamp-1 text-base">
+                      <a
+                        href={playlist.external_urls.spotify}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:underline hover:text-primary"
+                      >
+                        {playlist.name}
+                      </a>
+                    </CardTitle>
+                    <CardDescription className="line-clamp-2 text-xs">
+                      {playlist.description || "No description"}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 py-2 flex-1">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <Badge variant="secondary" className="font-normal">
+                        {playlist.tracks.total} tracks
+                      </Badge>
+                      <span className="capitalize">
+                        {playlist.public ? "Public" : "Private"}
+                      </span>
+                    </div>
+                    <div className="mt-2 text-xs text-muted-foreground truncate">
+                      By {playlist.owner.display_name}
+                    </div>
+                  </CardContent>
+                  {userId && playlist.owner.id === userId && (
+                    <CardFooter className="p-4 pt-2">
+                      <Button
+                        onClick={() => deletePlaylist(playlist.id)}
+                        disabled={deletingPlaylists.has(playlist.id)}
+                        variant="destructive"
+                        size="sm"
+                        className="w-full"
+                      >
+                        {deletingPlaylists.has(playlist.id)
+                          ? "Deleting..."
+                          : "Delete"}
+                      </Button>
+                    </CardFooter>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-

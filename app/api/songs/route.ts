@@ -1,5 +1,4 @@
-import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
 
 interface SpotifyTrack {
   added_at: string;
@@ -24,73 +23,54 @@ interface SpotifyTracksResponse {
   next: string | null;
 }
 
-async function fetchAllSavedTracks(
-  accessToken: string
-): Promise<SpotifyTrack[]> {
-  const allTracks: SpotifyTrack[] = [];
-  let offset = 0;
-  const limit = 50;
-  let hasMore = true;
-
-  while (hasMore) {
-    const response = await fetch(
-      `https://api.spotify.com/v1/me/tracks?limit=${limit}&offset=${offset}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
+export async function GET(req: NextRequest) {
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) {
+    return NextResponse.json(
+      { error: "No authorization header" },
+      { status: 401 }
     );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(
-        `Failed to fetch tracks: ${response.status} ${errorText}`
-      );
-    }
-
-    const data: SpotifyTracksResponse = await response.json();
-    allTracks.push(...data.items);
-
-    if (data.next) {
-      offset += limit;
-    } else {
-      hasMore = false;
-    }
   }
 
-  return allTracks;
-}
+  const limit = 50;
+  let offset = 0;
+  const allTracks: SpotifyTrack[] = [];
+  let keepFetching = true;
 
-export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization");
-    let accessToken: string | undefined;
-
-    if (authHeader?.startsWith("Bearer ")) {
-      accessToken = authHeader.substring(7);
-    } else {
-      const cookieStore = await cookies();
-      accessToken = cookieStore.get("spotify_access_token")?.value;
-    }
-
-    if (!accessToken) {
-      return NextResponse.json(
-        { error: "No access token found. Please sign in again." },
-        { status: 401 }
+    while (keepFetching) {
+      const response = await fetch(
+        `https://api.spotify.com/v1/me/tracks?limit=${limit}&offset=${offset}`,
+        {
+          headers: {
+            Authorization: authHeader,
+          },
+        }
       );
+
+      if (!response.ok) {
+        const error = await response.json();
+        return NextResponse.json(
+          { error: error.error?.message || "Failed to fetch liked songs" },
+          { status: response.status }
+        );
+      }
+
+      const data: SpotifyTracksResponse = await response.json();
+      allTracks.push(...data.items);
+
+      if (data.next) {
+        offset += limit;
+      } else {
+        keepFetching = false;
+      }
     }
 
-    const savedTracks = await fetchAllSavedTracks(accessToken);
-
-    return NextResponse.json({
-      tracks: savedTracks,
-      total: savedTracks.length,
-    });
-  } catch (err) {
-    console.error("Error fetching songs:", err);
+    return NextResponse.json({ items: allTracks });
+  } catch (error) {
+    console.error("Error fetching liked songs:", error);
     return NextResponse.json(
-      { error: "Failed to fetch liked songs" },
+      { error: "Internal server error" },
       { status: 500 }
     );
   }
