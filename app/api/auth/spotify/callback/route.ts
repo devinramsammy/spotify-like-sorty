@@ -9,67 +9,6 @@ interface SpotifyTokenResponse {
   scope: string;
 }
 
-interface SpotifyTrack {
-  added_at: string;
-  track: {
-    id: string;
-    name: string;
-    artists: Array<{ name: string }>;
-    album: {
-      name: string;
-    };
-    external_urls: {
-      spotify: string;
-    };
-  };
-}
-
-interface SpotifyTracksResponse {
-  items: SpotifyTrack[];
-  total: number;
-  limit: number;
-  offset: number;
-  next: string | null;
-}
-
-async function fetchAllSavedTracks(
-  accessToken: string
-): Promise<SpotifyTrack[]> {
-  const allTracks: SpotifyTrack[] = [];
-  let offset = 0;
-  const limit = 50;
-  let hasMore = true;
-
-  while (hasMore) {
-    const response = await fetch(
-      `https://api.spotify.com/v1/me/tracks?limit=${limit}&offset=${offset}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(
-        `Failed to fetch tracks: ${response.status} ${errorText}`
-      );
-    }
-
-    const data: SpotifyTracksResponse = await response.json();
-    allTracks.push(...data.items);
-
-    if (data.next) {
-      offset += limit;
-    } else {
-      hasMore = false;
-    }
-  }
-
-  return allTracks;
-}
-
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
@@ -149,21 +88,19 @@ export async function GET(request: Request) {
     const tokenData: SpotifyTokenResponse = await tokenResponse.json();
     const accessToken = tokenData.access_token;
 
-    const savedTracks = await fetchAllSavedTracks(accessToken);
-
-    console.log(`Total liked songs: ${savedTracks.length}`);
-    savedTracks.forEach((item, index) => {
-      const track = item.track;
-      const artists = track.artists.map((a) => a.name).join(", ");
-      console.log(
-        `${index + 1}. "${track.name}" by ${artists} - ${track.album.name}`
-      );
+    cookieStore.set("spotify_access_token", accessToken, {
+      httpOnly: false,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: tokenData.expires_in || 3600,
     });
 
     cookieStore.delete("spotify_pkce_verifier");
     cookieStore.delete("spotify_oauth_state");
 
-    return NextResponse.redirect(new URL("/?success=true", request.url));
+    const redirectUrl = new URL("/", request.url);
+    redirectUrl.searchParams.set("access_token", accessToken);
+    return NextResponse.redirect(redirectUrl);
   } catch (err) {
     console.error("Error in callback:", err);
     return NextResponse.json(
