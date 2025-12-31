@@ -70,17 +70,18 @@ async function fetchAllPlaylists(
   return allPlaylists;
 }
 
+async function getAccessToken(request: Request): Promise<string | null> {
+  const authHeader = request.headers.get("authorization");
+  if (authHeader?.startsWith("Bearer ")) {
+    return authHeader.substring(7);
+  }
+  const cookieStore = await cookies();
+  return cookieStore.get("spotify_access_token")?.value || null;
+}
+
 export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization");
-    let accessToken: string | undefined;
-
-    if (authHeader?.startsWith("Bearer ")) {
-      accessToken = authHeader.substring(7);
-    } else {
-      const cookieStore = await cookies();
-      accessToken = cookieStore.get("spotify_access_token")?.value;
-    }
+    const accessToken = await getAccessToken(request);
 
     if (!accessToken) {
       return NextResponse.json(
@@ -99,6 +100,160 @@ export async function GET(request: Request) {
     console.error("Error fetching playlists:", err);
     return NextResponse.json(
       { error: "Failed to fetch playlists" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const accessToken = await getAccessToken(request);
+
+    if (!accessToken) {
+      return NextResponse.json(
+        { error: "No access token found. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json();
+    const { name, description, public: isPublic } = body;
+
+    if (!name) {
+      return NextResponse.json(
+        { error: "Playlist name is required" },
+        { status: 400 }
+      );
+    }
+
+    const meResponse = await fetch("https://api.spotify.com/v1/me", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!meResponse.ok) {
+      const errorText = await meResponse.text();
+      throw new Error(
+        `Failed to fetch user: ${meResponse.status} ${errorText}`
+      );
+    }
+
+    const meData = await meResponse.json();
+    const userId = meData.id;
+
+    const createResponse = await fetch(
+      `https://api.spotify.com/v1/users/${userId}/playlists`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name,
+          description: description || "",
+          public: isPublic ?? false,
+        }),
+      }
+    );
+
+    if (!createResponse.ok) {
+      const errorText = await createResponse.text();
+      throw new Error(
+        `Failed to create playlist: ${createResponse.status} ${errorText}`
+      );
+    }
+
+    const playlist = await createResponse.json();
+
+    return NextResponse.json({
+      playlist,
+    });
+  } catch (err) {
+    console.error("Error creating playlist:", err);
+    return NextResponse.json(
+      {
+        error: err instanceof Error ? err.message : "Failed to create playlist",
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const accessToken = await getAccessToken(request);
+
+    if (!accessToken) {
+      return NextResponse.json(
+        { error: "No access token found. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
+    const meResponse = await fetch("https://api.spotify.com/v1/me", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!meResponse.ok) {
+      const errorText = await meResponse.text();
+      throw new Error(
+        `Failed to fetch user: ${meResponse.status} ${errorText}`
+      );
+    }
+
+    const meData = await meResponse.json();
+    const userId = meData.id;
+
+    const playlists = await fetchAllPlaylists(accessToken);
+    const ownedPlaylists = playlists.filter((p) => p.owner.id === userId);
+
+    const deletedPlaylists: string[] = [];
+    const errors: string[] = [];
+
+    for (const playlist of ownedPlaylists) {
+      try {
+        const deleteResponse = await fetch(
+          `https://api.spotify.com/v1/playlists/${playlist.id}/followers`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          }
+        );
+
+        if (deleteResponse.ok) {
+          deletedPlaylists.push(playlist.id);
+        } else {
+          const errorText = await deleteResponse.text();
+          errors.push(`Failed to delete ${playlist.name}: ${errorText}`);
+        }
+      } catch (err) {
+        errors.push(
+          `Failed to delete ${playlist.name}: ${
+            err instanceof Error ? err.message : "Unknown error"
+          }`
+        );
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      deleted: deletedPlaylists.length,
+      total: ownedPlaylists.length,
+      errors: errors.length > 0 ? errors : undefined,
+    });
+  } catch (err) {
+    console.error("Error deleting all playlists:", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to delete all playlists",
+      },
       { status: 500 }
     );
   }

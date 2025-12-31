@@ -56,7 +56,7 @@ export async function GET() {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    scope: "user-library-read",
+    scope: "user-library-read playlist-modify-public playlist-modify-private playlist-read-private",
     redirect_uri: redirectUri,
     state: state,
     code_challenge_method: "S256",
