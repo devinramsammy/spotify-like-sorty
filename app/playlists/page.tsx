@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSpotifyStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
+import { handleAuthError } from "@/lib/auth-utils";
 import Link from "next/link";
 import {
   Card,
@@ -95,11 +96,15 @@ export default function PlaylistsPage() {
       ]);
 
       if (!playlistsResponse.ok) {
+        const loggedOut = await handleAuthError(playlistsResponse);
+        if (loggedOut) return;
         const data = await playlistsResponse.json();
         throw new Error(data.error || "Failed to fetch playlists");
       }
 
       if (!meResponse.ok) {
+        const loggedOut = await handleAuthError(meResponse);
+        if (loggedOut) return;
         const data = await meResponse.json();
         throw new Error(data.error || "Failed to fetch user info");
       }
@@ -109,9 +114,14 @@ export default function PlaylistsPage() {
 
       setPlaylists(playlistsData.playlists);
       setUserId(meData.id);
-      toast.success(`Loaded ${playlistsData.playlists.length} playlist${playlistsData.playlists.length !== 1 ? 's' : ''}`);
+      toast.success(
+        `Loaded ${playlistsData.playlists.length} playlist${
+          playlistsData.playlists.length !== 1 ? "s" : ""
+        }`
+      );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to fetch playlists";
+      const message =
+        err instanceof Error ? err.message : "Failed to fetch playlists";
       toast.error(message);
       setError(message);
       console.error("Error fetching playlists:", err);
@@ -142,6 +152,8 @@ export default function PlaylistsPage() {
       });
 
       if (!response.ok) {
+        const loggedOut = await handleAuthError(response);
+        if (loggedOut) return;
         const data = await response.json();
         throw new Error(data.error || "Failed to delete playlist");
       }
@@ -149,7 +161,8 @@ export default function PlaylistsPage() {
       setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
       toast.success(`Deleted ${playlistName}`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to delete playlist";
+      const message =
+        err instanceof Error ? err.message : "Failed to delete playlist";
       toast.error(message);
       setError(message);
       console.error("Error deleting playlist:", err);
@@ -189,15 +202,22 @@ export default function PlaylistsPage() {
       });
 
       if (!response.ok) {
+        const loggedOut = await handleAuthError(response);
+        if (loggedOut) return;
         const data = await response.json();
         throw new Error(data.error || "Failed to delete all playlists");
       }
 
       const data = await response.json();
       setPlaylists([]);
-      toast.success(`Successfully deleted ${data.deleted} playlist${data.deleted !== 1 ? 's' : ''}`);
+      toast.success(
+        `Successfully deleted ${data.deleted} playlist${
+          data.deleted !== 1 ? "s" : ""
+        }`
+      );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to delete all playlists";
+      const message =
+        err instanceof Error ? err.message : "Failed to delete all playlists";
       toast.error(message);
       setError(message);
       console.error("Error deleting all playlists:", err);

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { getValidAccessToken } from "@/lib/spotify-auth";
 
 interface SpotifyUser {
   id: string;
@@ -8,20 +8,30 @@ interface SpotifyUser {
 
 export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization");
-    let accessToken: string | undefined;
-
-    if (authHeader?.startsWith("Bearer ")) {
-      accessToken = authHeader.substring(7);
-    } else {
-      const cookieStore = await cookies();
-      accessToken = cookieStore.get("spotify_access_token")?.value;
+    let accessToken: string | null;
+    try {
+      accessToken = await getValidAccessToken(request);
+    } catch (err) {
+      return NextResponse.json(
+        { error: "Session expired. Please sign in again." },
+        {
+          status: 401,
+          headers: {
+            "X-Logout-Required": "true",
+          },
+        }
+      );
     }
 
     if (!accessToken) {
       return NextResponse.json(
         { error: "No access token found. Please sign in again." },
-        { status: 401 }
+        {
+          status: 401,
+          headers: {
+            "X-Logout-Required": "true",
+          },
+        }
       );
     }
 

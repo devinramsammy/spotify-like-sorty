@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { storeTokens } from "@/lib/spotify-auth";
 
 interface SpotifyTokenResponse {
   access_token: string;
@@ -88,12 +89,7 @@ export async function GET(request: Request) {
     const tokenData: SpotifyTokenResponse = await tokenResponse.json();
     const accessToken = tokenData.access_token;
 
-    cookieStore.set("spotify_access_token", accessToken, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: tokenData.expires_in || 3600,
-    });
+    await storeTokens(tokenData);
 
     cookieStore.delete("spotify_pkce_verifier");
     cookieStore.delete("spotify_oauth_state");

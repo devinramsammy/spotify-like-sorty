@@ -48,7 +48,7 @@ export default function Home() {
             </h1>
             <p className="mx-auto max-w-[700px] text-muted-foreground md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed">
               Organize your Spotify liked songs into monthly playlists
-              automatically. Rediscover your music journey month by month.
+              automatically.
             </p>
           </div>
           <div className="mx-auto max-w-sm space-y-2">

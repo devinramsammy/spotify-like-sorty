@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useSpotifyStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
+import { handleAuthError, logout } from "@/lib/auth-utils";
 import {
   Table,
   TableBody,
@@ -162,14 +163,20 @@ export default function SortLikesPage() {
       ]);
 
       if (!playlistsResponse.ok) {
+        const loggedOut = await handleAuthError(playlistsResponse);
+        if (loggedOut) return;
         const data = await playlistsResponse.json();
         throw new Error(data.error || "Failed to fetch playlists");
       }
       if (!meResponse.ok) {
+        const loggedOut = await handleAuthError(meResponse);
+        if (loggedOut) return;
         const data = await meResponse.json();
         throw new Error(data.error || "Failed to fetch user info");
       }
       if (!songsResponse.ok) {
+        const loggedOut = await handleAuthError(songsResponse);
+        if (loggedOut) return;
         const data = await songsResponse.json();
         throw new Error(data.error || "Failed to fetch liked songs");
       }
@@ -260,6 +267,10 @@ export default function SortLikesPage() {
           );
 
           if (!tracksResponse.ok) {
+            const loggedOut = await handleAuthError(tracksResponse);
+            if (loggedOut) {
+              return { playlistId: playlist.id, tracks: null };
+            }
             console.error(`Failed to fetch tracks for playlist ${playlist.id}`);
             return { playlistId: playlist.id, tracks: null };
           }
@@ -401,6 +412,8 @@ export default function SortLikesPage() {
         });
 
         if (!createResponse.ok) {
+          const loggedOut = await handleAuthError(createResponse);
+          if (loggedOut) return;
           const data = await createResponse.json();
           throw new Error(data.error || "Failed to create playlist");
         }
@@ -425,6 +438,8 @@ export default function SortLikesPage() {
         );
 
         if (!removeResponse.ok) {
+          const loggedOut = await handleAuthError(removeResponse);
+          if (loggedOut) return;
           const data = await removeResponse.json();
           throw new Error(data.error || "Failed to remove tracks");
         }
@@ -443,6 +458,8 @@ export default function SortLikesPage() {
         });
 
         if (!addResponse.ok) {
+          const loggedOut = await handleAuthError(addResponse);
+          if (loggedOut) return;
           const data = await addResponse.json();
           throw new Error(data.error || "Failed to add tracks");
         }

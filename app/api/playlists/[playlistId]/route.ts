@@ -1,26 +1,35 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-
-async function getAccessToken(request: Request): Promise<string | null> {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    return authHeader.substring(7);
-  }
-  const cookieStore = await cookies();
-  return cookieStore.get("spotify_access_token")?.value || null;
-}
+import { getValidAccessToken } from "@/lib/spotify-auth";
 
 export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ playlistId: string }> }
 ) {
   try {
-    const accessToken = await getAccessToken(request);
+    let accessToken: string | null;
+    try {
+      accessToken = await getValidAccessToken(request);
+    } catch (err) {
+      return NextResponse.json(
+        { error: "Session expired. Please sign in again." },
+        {
+          status: 401,
+          headers: {
+            "X-Logout-Required": "true",
+          },
+        }
+      );
+    }
 
     if (!accessToken) {
       return NextResponse.json(
         { error: "No access token found. Please sign in again." },
-        { status: 401 }
+        {
+          status: 401,
+          headers: {
+            "X-Logout-Required": "true",
+          },
+        }
       );
     }
 

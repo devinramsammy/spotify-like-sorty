@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getValidAccessToken } from "@/lib/spotify-auth";
 
 interface SpotifyTrack {
   added_at: string;
@@ -24,11 +25,30 @@ interface SpotifyTracksResponse {
 }
 
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader) {
+  let accessToken: string | null;
+  try {
+    accessToken = await getValidAccessToken(req);
+  } catch (err) {
     return NextResponse.json(
-      { error: "No authorization header" },
-      { status: 401 }
+      { error: "Session expired. Please sign in again." },
+      {
+        status: 401,
+        headers: {
+          "X-Logout-Required": "true",
+        },
+      }
+    );
+  }
+
+  if (!accessToken) {
+    return NextResponse.json(
+      { error: "No access token found. Please sign in again." },
+      {
+        status: 401,
+        headers: {
+          "X-Logout-Required": "true",
+        },
+      }
     );
   }
 
@@ -43,7 +63,7 @@ export async function GET(req: NextRequest) {
         `https://api.spotify.com/v1/me/tracks?limit=${limit}&offset=${offset}`,
         {
           headers: {
-            Authorization: authHeader,
+            Authorization: `Bearer ${accessToken}`,
           },
         }
       );

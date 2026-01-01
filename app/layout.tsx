@@ -10,7 +10,8 @@ const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Spotify Like Sorty",
-  description: "Organize your Spotify liked songs into monthly playlists",
+  description:
+    "Organize your Spotify liked songs into monthly playlists automatically.",
 };
 
 export default function RootLayout({
